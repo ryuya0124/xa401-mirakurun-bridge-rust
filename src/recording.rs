@@ -193,12 +193,14 @@ impl Recorder {
             anyhow::bail!("Invalid source")
         };
         let when = if let Some(start) = request.get("start_at").filter(|v| !v.is_null()) {
-            chrono::DateTime::parse_from_rfc3339(
+            time::OffsetDateTime::parse(
                 start
                     .as_str()
                     .ok_or_else(|| anyhow::anyhow!("Invalid start time"))?,
+                &time::format_description::well_known::Rfc3339,
             )?
-            .timestamp_millis() as f64
+            .unix_timestamp_nanos()
+            .div_euclid(1_000_000) as f64
                 / 1000.
         } else {
             now()
@@ -226,10 +228,11 @@ impl Recorder {
                 .filter(|s| !s.is_empty())
                 .unwrap_or(&title),
         );
-        let date = chrono::DateTime::from_timestamp(when as i64, 0)
-            .unwrap()
-            .with_timezone(&chrono::FixedOffset::east_opt(9 * 3600).unwrap())
-            .format("%Y%m%d-%H%M%S");
+        let date = time::OffsetDateTime::from_unix_timestamp(when as i64)?
+            .to_offset(crate::timestamps::JST)
+            .format(time::macros::format_description!(
+                "[year][month][day]-[hour][minute][second]"
+            ))?;
         let name = format!("{date}-{}-{title}.ts", &id[..8]);
         let job = json!({"id":id,"source":source,"source_key":key,"title":title,"file_name":name,"start_at":when,"duration_seconds":duration,"status":"scheduled","bytes":0,"created_at":now(),"error_type":null});
         let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());

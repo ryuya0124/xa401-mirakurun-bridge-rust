@@ -11,6 +11,7 @@ mod recording_api;
 mod reservations;
 mod server;
 mod srm;
+mod timestamps;
 mod ts_file;
 use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};

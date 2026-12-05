@@ -1,5 +1,5 @@
 //! Read-only XA401 recordings merged into KonomiTV's existing schemas/UI.
-use crate::{device::Item, server::Shared};
+use crate::{device::Item, server::Shared, timestamps};
 use anyhow::{Result, ensure};
 use axum::{
     Json, Router,
@@ -45,15 +45,9 @@ fn row(udn: &str, item: &Item) -> Result<Value> {
             .or(item.duration.as_deref())
             .ok_or_else(|| anyhow::anyhow!("No duration"))?,
     )?;
-    let start = chrono::DateTime::parse_from_rfc3339(&item.date).or_else(|_| {
-        chrono::NaiveDateTime::parse_from_str(&item.date, "%Y-%m-%dT%H:%M:%S").map(|n| {
-            n.and_local_timezone(chrono::FixedOffset::east_opt(9 * 3600).unwrap())
-                .unwrap()
-        })
-    })?;
-    let begin = start.to_rfc3339();
-    let end =
-        (start + chrono::Duration::milliseconds((duration * 1000.).round() as i64)).to_rfc3339();
+    let start = timestamps::parse_recording_date(&item.date)?;
+    let begin = timestamps::format_api(start)?;
+    let end = recording_end(start, duration)?;
     let id = video_id(udn, &item.token);
     let mut p: Value = serde_json::from_str(include_str!("../templates/konomi-video.json"))?;
     p["id"] = json!(id);
@@ -123,6 +117,14 @@ fn row(udn: &str, item: &Item) -> Result<Value> {
         }
     }
     Ok(p)
+}
+fn recording_end(start: time::OffsetDateTime, duration: f64) -> Result<String> {
+    let end = start
+        .checked_add(time::Duration::milliseconds(
+            (duration * 1000.).round() as i64
+        ))
+        .ok_or_else(|| anyhow::anyhow!("Recording end is outside the supported range"))?;
+    Ok(timestamps::format_api(end)?)
 }
 async fn remote(a: &Shared) -> Result<Vec<Value>> {
     let mut rows = vec![];
@@ -268,7 +270,7 @@ async fn handler(State(a): State<Shared>, request: Request) -> Response {
         let mut rows=remote(&a).await?;
         if tail.is_empty()||tail=="search"{rows.extend(native().await?);return Ok(Json(page(rows,query.clone())?).into_response())}
         let mut parts=tail.split('/');let id=parts.next().unwrap_or("").parse::<u64>()?;let Some(mut p)=rows.into_iter().find(|p|p["id"].as_u64()==Some(id))else{return Ok(StatusCode::NOT_FOUND.into_response())};
-        match parts.next(){None=>{let token=p["external_playback"]["stream_url"].as_str().unwrap().split('/').nth_back(1).unwrap();let source=crate::server::recorded_source_value(&a,token).await?;let duration=source["duration"].clone();p["duration"]=duration.clone();p["recorded_video"]["duration"]=duration.clone();p["external_playback"]["duration"]=duration.clone();let end=(chrono::DateTime::parse_from_rfc3339(p["start_time"].as_str().unwrap())?+chrono::Duration::milliseconds((duration.as_f64().unwrap()*1000.).round() as i64)).to_rfc3339();p["end_time"]=json!(end);p["recorded_video"]["recording_end_time"]=json!(end);Ok(Json(p).into_response())},
+        match parts.next(){None=>{let token=p["external_playback"]["stream_url"].as_str().unwrap().split('/').nth_back(1).unwrap();let source=crate::server::recorded_source_value(&a,token).await?;let duration=source["duration"].clone();p["duration"]=duration.clone();p["recorded_video"]["duration"]=duration.clone();p["external_playback"]["duration"]=duration.clone();let end=recording_end(timestamps::parse_recording_date(p["start_time"].as_str().unwrap())?, duration.as_f64().unwrap())?;p["end_time"]=json!(end);p["recorded_video"]["recording_end_time"]=json!(end);Ok(Json(p).into_response())},
         Some("thumbnail"|"thumbnail-tile")=>Ok(([("Content-Type","image/svg+xml")],"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"480\" height=\"270\"><rect width=\"480\" height=\"270\" fill=\"#30221f\"/><text x=\"240\" y=\"135\" text-anchor=\"middle\" fill=\"#dbb\" font-size=\"28\">XA401</text></svg>").into_response()),
         Some("jikkyo")=>Ok(Json(json!({"is_success":false,"comments":[],"detail":"XA401録画の実況ログは未対応です。"})).into_response()),_=>Ok(StatusCode::NOT_IMPLEMENTED.into_response())}
     }.await;

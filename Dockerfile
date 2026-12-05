@@ -1,4 +1,4 @@
-FROM rust:1.100.0-bookworm AS build
+FROM rust:1.100.1-bookworm AS build
 WORKDIR /code
 COPY openssl-build.conf ./
 COPY scripts/build-openssl.sh ./scripts/build-openssl.sh

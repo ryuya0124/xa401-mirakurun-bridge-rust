@@ -24,11 +24,10 @@ fn id(job: &Value) -> Result<u64> {
     Ok(u64::from_str_radix(&s[..12], 16)?)
 }
 fn iso(seconds: f64) -> Result<String> {
-    Ok(
-        chrono::DateTime::from_timestamp_millis((seconds * 1000.).round() as i64)
-            .ok_or_else(|| anyhow::anyhow!("Invalid timestamp"))?
-            .to_rfc3339(),
-    )
+    let milliseconds = (seconds * 1000.).round() as i64;
+    let date =
+        time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(milliseconds) * 1_000_000)?;
+    Ok(crate::timestamps::format_api(date)?)
 }
 fn row(
     job: &Value,

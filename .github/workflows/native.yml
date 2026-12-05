@@ -22,7 +22,7 @@ jobs:
           }
           "PERL=$perlPath" >> $env:GITHUB_ENV
       - name: Install pinned Rust toolchain
-        run: rustup toolchain install 1.100.0 --profile minimal --component rustfmt
+        run: rustup toolchain install 1.100.1 --profile minimal --component rustfmt
       - name: Build pinned OpenSSL on Windows
         if: runner.os == 'Windows'
         shell: pwsh
@@ -40,7 +40,7 @@ jobs:
           . ./openssl-build.conf
           echo "OPENSSL_DIR=$PWD/target/openssl-$OPENSSL_VERSION/install" >> "$GITHUB_ENV"
           echo 'OPENSSL_STATIC=1' >> "$GITHUB_ENV"
-      - run: cargo +1.100.0 fmt --check
-      - run: cargo +1.100.0 test --locked
-      - run: cargo +1.100.0 build --release --locked
+      - run: cargo +1.100.1 fmt --check
+      - run: cargo +1.100.1 test --locked
+      - run: cargo +1.100.1 build --release --locked
       - run: node --test tests/test_*.mjs
