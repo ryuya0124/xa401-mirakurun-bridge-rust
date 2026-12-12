@@ -23,12 +23,12 @@ roxmltree = "0.21"
 rust-embed = { version = "8", features = ["debug-embed"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
+sha2 = "0.11.3"
 socket2 = "0.6"
 time = { version = "0.3.55", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["io"] }
-tokio-tungstenite = "0.29"
+tokio-tungstenite = "0.30"
 url = "2"
 zeroize = { version = "1", features = ["derive"] }
 

@@ -127,13 +127,16 @@ pub async fn forward(request: Request) -> Response {
         .unwrap_or_else(|_| (StatusCode::BAD_GATEWAY, "Local KonomiTV unavailable").into_response())
 }
 async fn websocket(request: Request) -> Response {
+    websocket_to(request, "127.0.0.77:7010").await
+}
+async fn websocket_to(request: Request, upstream: &str) -> Response {
     let (mut parts, _) = request.into_parts();
     let Ok(upgrade) = WebSocketUpgrade::from_request_parts(&mut parts, &()).await else {
         return StatusCode::BAD_REQUEST.into_response();
     };
     use tokio_tungstenite::tungstenite::{Message as RemoteMessage, client::IntoClientRequest};
     let target = format!(
-        "ws://127.0.0.77:7010{}",
+        "ws://{upstream}{}",
         parts
             .uri
             .path_and_query()
@@ -210,4 +213,51 @@ async fn websocket(request: Request) -> Response {
             tokio::select! {_=to_remote=>(),_=to_local=>()}
         })
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn websocket_relay_preserves_text_and_binary_across_library_versions() {
+        let backend = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backend_address = backend.local_addr().unwrap();
+        let backend_task = tokio::spawn(async move {
+            let (socket, _) = backend.accept().await.unwrap();
+            let mut websocket = tokio_tungstenite::accept_async(socket).await.unwrap();
+            while let Some(Ok(message)) = websocket.next().await {
+                if message.is_close() {
+                    break;
+                }
+                websocket.send(message).await.unwrap();
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let app = axum::Router::new().fallback(move |request: Request| async move {
+            websocket_to(request, &backend_address.to_string()).await
+        });
+        let relay_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (mut client, _) =
+            tokio_tungstenite::connect_async(format!("ws://{address}/relay-test"))
+                .await
+                .unwrap();
+        use tokio_tungstenite::tungstenite::Message;
+        for expected in [
+            Message::Text("library update: 日本語".into()),
+            Message::Binary(bytes::Bytes::from_static(&[0, 1, 127, 128, 255])),
+        ] {
+            client.send(expected.clone()).await.unwrap();
+            let actual = tokio::time::timeout(Duration::from_secs(5), client.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
+        client.close(None).await.unwrap();
+        backend_task.abort();
+        relay_task.abort();
+    }
 }
