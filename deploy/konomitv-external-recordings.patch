@@ -1,5 +1,164 @@
+diff --git a/client/src/components/Reservations/XA401RecordingManagement.vue b/client/src/components/Reservations/XA401RecordingManagement.vue
+new file mode 100644
+index 00000000..85d8fbda
+--- /dev/null
++++ b/client/src/components/Reservations/XA401RecordingManagement.vue
+@@ -0,0 +1,153 @@
++<template>
++    <div class="xa401-recording-management">
++        <p>チャンネルと日時を指定して、PCに録画できます。</p>
++        <div class="xa401-recording-management__actions">
++            <v-btn color="text" variant="text" href="/api/xa401/recordings#jobs">
++                <Icon icon="fluent:folder-video-20-regular" width="20px" class="mr-2" />録画状況
++            </v-btn>
++            <v-btn color="secondary" variant="flat" @click="openDialog">
++                <Icon icon="fluent:add-20-filled" width="20px" class="mr-2" />日時指定で予約
++            </v-btn>
++        </div>
++    </div>
++    <v-dialog v-model="isOpen" max-width="560" :persistent="isSubmitting">
++        <v-card>
++            <v-card-title class="d-flex justify-center pt-6 font-weight-bold">PCに録画を予約</v-card-title>
++            <v-card-text class="pt-2 pb-0">
++                <p class="mb-5">チャンネルと録画時間を指定します。放送延長には自動追従しません。</p>
++                <v-progress-linear v-if="isLoading" indeterminate color="secondary" class="mb-5" />
++                <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
++                <v-btn v-if="!isLoading && !isReady" variant="text" @click="loadChannels">再読み込み</v-btn>
++                <fieldset class="xa401-recording-management__fields" :disabled="!isReady || isSubmitting">
++                    <v-autocomplete v-model="channelId" :items="channels" item-title="name" item-value="id"
++                        label="チャンネル" variant="outlined" hide-details class="mb-4" />
++                    <v-radio-group v-model="startMode" inline hide-details class="mb-4" color="secondary">
++                        <v-radio label="日時を指定" value="scheduled" /><v-radio label="今すぐ録画" value="now" />
++                    </v-radio-group>
++                    <v-text-field v-if="startMode === 'scheduled'" v-model="startAt" type="datetime-local"
++                        label="開始日時（日本時間）" variant="outlined" hide-details class="mb-4" />
++                    <v-text-field v-model="minutes" type="number" min="1" max="1440" label="録画時間（分）"
++                        variant="outlined" hide-details class="mb-4" />
++                    <v-text-field v-model="title" label="保存名（省略時はチャンネル名）" maxlength="200"
++                        variant="outlined" hide-details />
++                </fieldset>
++            </v-card-text>
++            <v-card-actions class="pt-4 px-6 pb-6">
++                <v-spacer />
++                <v-btn color="text" variant="text" :disabled="isSubmitting" @click="isOpen = false">
++                    <Icon icon="fluent:dismiss-16-filled" width="18px" height="18px" />
++                    <span class="ml-1">キャンセル</span>
++                </v-btn>
++                <v-btn color="secondary" variant="flat" height="40" class="px-3" :loading="isSubmitting"
++                    :disabled="!isReady || isSubmitting" @click="submit">
++                    <Icon icon="fluent:record-20-filled" width="18px" height="18px" />
++                    <span class="ml-1">{{ startMode === 'now' ? '録画を開始' : '予約を追加' }}</span>
++                </v-btn>
++            </v-card-actions>
++        </v-card>
++    </v-dialog>
++</template>
++<script lang="ts" setup>
++import { ref } from 'vue';
++
++import Message from '@/message';
++import { dayjs } from '@/utils';
++
++interface Channel { id: number; name: string; }
++const emit = defineEmits<{ created: [] }>();
++const isOpen = ref(false);
++const isLoading = ref(false);
++const isReady = ref(false);
++const isSubmitting = ref(false);
++const error = ref('');
++const channels = ref<Channel[]>([]);
++const channelId = ref<number | null>(null);
++const startMode = ref('scheduled');
++const startAt = ref('');
++const minutes = ref(30);
++const title = ref('');
++
++// チャンネルの取得に成功したときに、入力を有効にする。
++async function loadChannels() {
++    if (isLoading.value) return;
++    isLoading.value = true;
++    isReady.value = false;
++    error.value = '';
++    try {
++        const response = await fetch('/xa401/api/recording', { cache: 'no-store' });
++        if (!response.ok) throw new Error('チャンネルを取得できませんでした。再読み込みしてください。');
++        const result: { enabled: boolean; channels: Channel[] } = await response.json();
++        if (!result.enabled) throw new Error('PC録画が無効です。サーバーの録画設定を確認してください。');
++        if (result.channels.length === 0) throw new Error('チャンネルがありません。接続状態を確認してください。');
++        channels.value = result.channels;
++        channelId.value = result.channels[0].id;
++        isReady.value = true;
++    } catch (cause) {
++        error.value = cause instanceof Error ? cause.message : 'チャンネルを取得できませんでした。';
++    } finally {
++        isLoading.value = false;
++    }
++}
++
++function openDialog() {
++    startMode.value = 'scheduled';
++    startAt.value = dayjs().add(10, 'minutes').format('YYYY-MM-DDTHH:mm');
++    title.value = '';
++    isOpen.value = true;
++    void loadChannels();
++}
++
++async function submit() {
++    if (isSubmitting.value || !isReady.value) return;
++    error.value = '';
++    const channel = channels.value.find(item => item.id === channelId.value);
++    const duration = Number(minutes.value);
++    if (!channel || !Number.isInteger(duration) || duration < 1 || duration > 1440) {
++        error.value = 'チャンネルと、1〜1440分の録画時間を指定してください。';
++        return;
++    }
++    // 入力した日時を日本時間として検証する。
++    const scheduled = dayjs(`${startAt.value}:00+09:00`);
++    if (startMode.value === 'scheduled' && (!scheduled.isValid() || !scheduled.isAfter(dayjs()))) {
++        error.value = '開始日時には現在より後の日時を指定してください。';
++        return;
++    }
++    isSubmitting.value = true;
++    try {
++        const response = await fetch('/xa401/api/jobs', {
++            method: 'POST', headers: { 'Content-Type': 'application/json' },
++            body: JSON.stringify({
++                source: 'live', service_id: channel.id, title: title.value.trim() || channel.name,
++                duration_seconds: duration * 60,
++                ...(startMode.value === 'scheduled' ? { start_at: scheduled.toISOString() } : {}),
++            }),
++        });
++        if (!response.ok) throw new Error('登録できませんでした。「録画状況」で状態を確認してください。');
++        isOpen.value = false;
++        Message.success(startMode.value === 'scheduled' ? '録画予約を追加しました。' : '録画を開始しました。');
++        emit('created');
++    } catch (cause) {
++        error.value = cause instanceof Error ? cause.message : '通信できませんでした。「録画状況」を確認してください。';
++    } finally {
++        isSubmitting.value = false;
++    }
++}
++</script>
++<style lang="scss" scoped>
++.xa401-recording-management {
++    display: flex;
++    flex-shrink: 0;
++    align-items: center;
++    justify-content: space-between;
++    flex-wrap: wrap;
++    gap: 12px;
++    margin-bottom: 24px;
++    p { font-size: 14px; color: rgb(var(--v-theme-text-darken-1)); }
++    &__actions { display: flex; gap: 8px; margin-left: auto; }
++    &__fields { min-width: 0; border: 0; }
++    @include smartphone-vertical {
++        margin-bottom: 16px;
++        &__actions { width: 100%; justify-content: flex-end; }
++    }
++}
++</style>
 diff --git a/client/src/components/Videos/RecordedProgram.vue b/client/src/components/Videos/RecordedProgram.vue
-index 6c87ee5..753e822 100644
+index 6c87ee55..753e822c 100644
 --- a/client/src/components/Videos/RecordedProgram.vue
 +++ b/client/src/components/Videos/RecordedProgram.vue
 @@ -62,6 +62,9 @@
@@ -53,7 +212,7 @@ index 6c87ee5..753e822 100644
                                  <Icon icon="fluent:delete-20-regular" width="20px" height="20px" />
                              </template>
 diff --git a/client/src/services/Videos.ts b/client/src/services/Videos.ts
-index 162bd33..a921874 100644
+index 162bd337..a9218744 100644
 --- a/client/src/services/Videos.ts
 +++ b/client/src/services/Videos.ts
 @@ -22,15 +22,15 @@ export interface IRecordedVideo {
@@ -103,7 +262,7 @@ index 162bd33..a921874 100644
      primary_audio_type: string;
      primary_audio_language: string;
 diff --git a/client/src/services/player/PlayerController.ts b/client/src/services/player/PlayerController.ts
-index 188b8a8..e1cde26 100644
+index 188b8a8e..e1cde26a 100644
 --- a/client/src/services/player/PlayerController.ts
 +++ b/client/src/services/player/PlayerController.ts
 @@ -355,7 +355,22 @@ class PlayerController {
@@ -188,14 +347,14 @@ index 188b8a8..e1cde26 100644
                      }
  
 diff --git a/client/src/views/Reservations/Home.vue b/client/src/views/Reservations/Home.vue
-index d30c759..889204b 100644
+index d30c7592..f370cfc2 100644
 --- a/client/src/views/Reservations/Home.vue
 +++ b/client/src/views/Reservations/Home.vue
 @@ -10,6 +10,7 @@
                          { name: 'ホーム', path: '/' },
                          { name: '録画予約', path: '/reservations/', disabled: true },
                      ]" />
-+                    <XA401RecordingManagement />
++                    <XA401RecordingManagement @created="updateAllSections" />
                      <!-- 放送が近い録画予約セクション -->
                      <ReservationList
                          class="reservations-home-container__upcoming-reservations"
@@ -204,7 +363,7 @@ index d30c759..889204b 100644
                          :emptyIcon="'fluent:timer-20-regular'"
                          :emptyMessage="'まだ録画予約がありません。'"
 -                        :emptySubMessage="'番組表から録画予約を追加できます。'"
-+                        :emptySubMessage="'「PC録画を管理」から録画予約を追加できます。'"
++                        :emptySubMessage="'「日時指定で予約」から録画予約を追加できます。'"
                          @more="$router.push('/reservations/all')"
                          @delete="handleReservationDeleted" />
                      <!-- 予約数ランキングセクション -->
@@ -217,14 +376,14 @@ index d30c759..889204b 100644
  import Reservations, { IReservation } from '@/services/Reservations';
  import { dayjs } from '@/utils';
 diff --git a/client/src/views/Reservations/Reservations.vue b/client/src/views/Reservations/Reservations.vue
-index 3d18804..6bf7d3d 100644
+index 3d188047..75a92afe 100644
 --- a/client/src/views/Reservations/Reservations.vue
 +++ b/client/src/views/Reservations/Reservations.vue
 @@ -11,6 +11,7 @@
                          { name: '録画予約', path: '/reservations/' },
                          { name: '録画予約一覧', path: '/reservations/all', disabled: true },
                      ]" />
-+                    <XA401RecordingManagement />
++                    <XA401RecordingManagement @created="updateAllSections" />
                      <ReservationList ref="reservationList"
                          title="録画予約一覧"
                          :reservations="reservations"
@@ -242,56 +401,4 @@ index 3d18804..6bf7d3d 100644
  
 -</style>
 \ No newline at end of file
-+</style>
-diff --git a/client/src/components/Reservations/XA401RecordingManagement.vue b/client/src/components/Reservations/XA401RecordingManagement.vue
-new file mode 100644
---- /dev/null
-+++ b/client/src/components/Reservations/XA401RecordingManagement.vue
-@@ -0,0 +1,47 @@
-+<template>
-+    <v-card class="xa401-recording-management" color="background-lighten-1" rounded="lg" variant="flat">
-+        <div class="xa401-recording-management__description">
-+            <h2>PCへの録画と予約</h2>
-+            <p>PCに保存する番組の予約と録画状況を管理します。</p>
-+        </div>
-+        <v-btn class="xa401-recording-management__button" color="secondary" rounded="lg"
-+            href="/api/xa401/recordings" variant="flat">
-+            <Icon icon="fluent:record-20-filled" width="20px" class="mr-2" />
-+            PC録画を管理
-+        </v-btn>
-+    </v-card>
-+</template>
-+<style lang="scss" scoped>
-+.xa401-recording-management {
-+    display: flex;
-+    align-items: center;
-+    justify-content: space-between;
-+    flex-wrap: wrap;
-+    gap: 16px;
-+    padding: 20px;
-+    margin-bottom: 24px;
-+
-+    &__description {
-+        min-width: 0;
-+        h2 {
-+            font-size: 18px;
-+            font-weight: bold;
-+            line-height: 1.6;
-+        }
-+        p {
-+            margin-top: 4px;
-+            font-size: 14px;
-+            color: rgb(var(--v-theme-text-darken-1));
-+        }
-+    }
-+    &__button {
-+        flex-shrink: 0;
-+    }
-+    @include smartphone-vertical {
-+        align-items: stretch;
-+        flex-direction: column;
-+        padding: 16px;
-+        margin-bottom: 16px;
-+    }
-+}
 +</style>

@@ -5,144 +5,32 @@
     content="width=device-width,initial-scale=1"
   />
   <title>XA401 録画管理</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      font: 16px system-ui;
-      background: #171312;
-      color: #f4ede8;
-    }
-    body {
-      max-width: 850px;
-      margin: auto;
-      padding: 20px;
-    }
-    a {
-      color: #f6a9cb;
-    }
-    h1 {
-      font-size: 1.6rem;
-    }
-    section {
-      background: #2b211e;
-      padding: 20px;
-      border-radius: 14px;
-      margin: 18px 0;
-    }
-    label {
-      display: block;
-      margin: 14px 0 5px;
-    }
-    input,
-    select,
-    button {
-      font: inherit;
-      box-sizing: border-box;
-      padding: 11px;
-      border: 1px solid #76635b;
-      border-radius: 8px;
-    }
-    input,
-    select {
-      width: 100%;
-      background: #1d1715;
-      color: inherit;
-    }
-    button {
-      background: #a52c61;
-      color: white;
-      cursor: pointer;
-      margin: 8px 8px 0 0;
-    }
-    button:disabled {
-      opacity: 0.5;
-    }
-    .card {
-      border-top: 1px solid #66514a;
-      padding: 14px 0;
-    }
-    .muted {
-      color: #c2afa4;
-      font-size: 0.9rem;
-    }
-    .row {
-      display: flex;
-      gap: 16px;
-    }
-    .row > * {
-      flex: 1;
-    }
-    #message {
-      white-space: pre-wrap;
-    }
-    nav {
-      display: flex;
-      gap: 22px;
-      flex-wrap: wrap;
-    }
-    input[type="range"] {
-      padding: 4px 0;
-      height: 36px;
-      accent-color: #e64f97;
-    }
-    #playback:fullscreen {
-      overflow-y: auto;
-      margin: 0;
-      border-radius: 0;
-    }
-    #playback:fullscreen video {
-      max-height: 72vh;
-    }
-    #video-frame {
-      position: relative;
-      aspect-ratio: 16 / 9;
-      background: #000;
-    }
-    #video-frame video,
-    #held-frame {
-      width: 100%;
-      height: 100%;
-      object-fit: contain;
-    }
-    #held-frame {
-      position: absolute;
-      inset: 0;
-      pointer-events: none;
-    }
-    #held-frame[hidden] {
-      display: none;
-    }
-    @media (max-width: 480px) {
-      body {
-        padding: 12px;
-      }
-      .row {
-        display: block;
-      }
-      section {
-        padding: 15px;
-      }
-    }
-  </style>
-  <h1>XA401 録画管理</h1>
-  <nav>
-    <a href="/reservations/">KonomiTVの録画予約</a>
-    <a href="/api/xa401/original">テレビ視聴</a
-    ><a href="/videos/">KonomiTVの録画一覧</a><a href="#jobs">PCの録画・予約</a>
-  </nav>
-  <p class="muted">
-    放送のPC録画・予約と、XA401内の録画の直接再生を利用できます。
-  </p>
-  <p id="message" role="status"></p>
-  <section>
-    <h2>放送をPCに録画</h2>
+  <link rel="stylesheet" href="/xa401/recordings.css?v=20261213" />
+  <header class="page-header">
+    <a class="back-link" href="/reservations/">← 録画予約に戻る</a>
+    <h1>PCの録画・予約</h1>
+    <p class="muted">予約の追加、録画の停止、保存済みファイルのダウンロードができます。</p>
+    <nav aria-label="関連する画面">
+      <a href="#jobs">録画状況</a><a href="#new-recording">予約を追加</a>
+      <a href="/videos/">録画番組を観る</a><a href="/api/xa401/original">テレビを観る</a>
+    </nav>
+  </header>
+  <p id="message" role="status" aria-live="polite"></p>
+  <section id="jobs">
+    <div class="section-heading"><h2>録画状況</h2><span id="job-count" class="muted"></span></div>
+    <div id="job-list"><p class="empty">録画状況を読み込んでいます…</p></div>
+  </section>
+  <section id="new-recording">
+    <h2>録画を予約</h2>
+    <p class="muted">チャンネルと開始日時を指定します。</p>
     <form id="live">
+      <fieldset id="recording-fields" disabled>
       <label for="channel">チャンネル</label
       ><select id="channel" required></select>
       <label for="title">保存名</label><input id="title" maxlength="200" />
       <div class="row">
         <div>
-          <label for="when">開始日時（空欄なら今すぐ）</label
+          <label for="when">開始日時（日本時間・空欄なら今すぐ）</label
           ><input id="when" type="datetime-local" />
         </div>
         <div>
@@ -157,10 +45,11 @@
           />
         </div>
       </div>
-      <button type="submit">録画・予約する</button>
+      <button id="create-recording" type="submit">録画・予約を追加</button>
+      </fieldset>
     </form>
     <p class="muted">
-      日時指定の予約です。週間番組表や放送延長の自動追従は未対応です。PCとBridgeの起動が必要です。
+      放送延長には自動追従しません。予約した時間は録画サーバーを起動しておいてください。
     </p>
   </section>
   <section id="playback" hidden>
@@ -192,14 +81,12 @@
       XA401から直接読み出します。PCへの事前保存やサーバー側の再圧縮は行いません。ブラウザー内で表示用の変換を行います。
     </p>
   </section>
-  <section>
-    <h2>XA401に録画済みの番組</h2>
+  <section class="device-recordings">
+    <h2>XA401の録画番組</h2>
+    <p class="muted">本体に保存した番組を、そのまま再生します。</p>
     <button id="load-recorded">一覧を読み込む</button>
-    <div id="recorded"></div>
+    <div id="recorded"><p class="empty">「一覧を読み込む」で番組を表示します。</p></div>
   </section>
-  <section id="jobs">
-    <h2>PCの録画・予約</h2>
-    <div id="job-list"></div>
-  </section>
-  <script type="module" src="/xa401/recordings.js?v=20261115-3"></script>
+
+  <script type="module" src="/xa401/recordings.js?v=20261213-1"></script>
 </html>

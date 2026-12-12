@@ -7,7 +7,13 @@ import {
 import { PlaybackSession } from "/xa401/playback-session.mjs?v=1";
 const $ = (id) => document.getElementById(id);
 let state = {},
-  loaded = false;
+  loaded = false,
+  submitting = false,
+  refreshing = false;
+const pendingStops = new Set();
+let jobsSnapshot = "";
+let automaticTitle = "";
+let composing = false;
 const names = {
   scheduled: "予約済み",
   waiting: "受信枠待ち",
@@ -56,9 +62,16 @@ function selectTitle() {
   let c = (state.channels || []).find(
     (c) => c.id === Number($("channel").value),
   );
-  if (c) $("title").value = titleFor(c);
+  if (c) {
+    const next = $("when").value ? c.name : titleFor(c);
+    if (!$("title").value || $("title").value === automaticTitle)
+      $("title").value = next;
+    automaticTitle = next;
+  }
 }
 async function refresh() {
+  if (refreshing) return;
+  refreshing = true;
   try {
     state = await api("recording");
     if (!loaded) {
@@ -70,23 +83,37 @@ async function refresh() {
       selectTitle();
       loaded = true;
     }
+    $("recording-fields").disabled = !state.enabled || submitting;
     if (!state.enabled)
       message("PC録画はサーバー側でまだ有効になっていません。");
     renderJobs();
   } catch (e) {
-    message(e.message);
+    message("録画状況を更新できませんでした。接続を確認してください。");
+  } finally {
+    refreshing = false;
   }
 }
 function renderJobs() {
+  const snapshot = JSON.stringify([state.jobs, [...pendingStops]]);
+  if (snapshot === jobsSnapshot) return;
+  jobsSnapshot = snapshot;
+  const focusedJob = document.activeElement?.dataset.jobId;
   $("job-list").replaceChildren();
+  $("job-count").textContent = `${state.jobs.length}件`;
+  if (!state.jobs.length) {
+    const empty = node("p", "録画・予約はまだありません。「予約を追加」から登録できます。");
+    empty.className = "empty";
+    $("job-list").append(empty);
+  }
   for (let j of state.jobs) {
     let card = node("div", "");
     card.className = "card";
+    card.dataset.status = j.status;
     card.append(
       node("strong", j.title),
       node(
         "p",
-        `${names[j.status] || j.status} · ${new Date(j.start_at * 1000).toLocaleString()} · ${(j.bytes / 1024 ** 2).toFixed(1)} MiB`,
+        `${names[j.status] || j.status} · ${new Date(j.start_at * 1000).toLocaleString("ja-JP", {timeZone: "Asia/Tokyo"})} · ${(j.bytes / 1024 ** 2).toFixed(1)} MiB`,
       ),
     );
     if (["scheduled", "waiting", "recording", "stopping"].includes(j.status)) {
@@ -94,12 +121,21 @@ function renderJobs() {
         "button",
         j.status === "scheduled" ? "予約を取り消す" : "停止して保存",
       );
+      b.dataset.jobId = j.id;
+      b.disabled = pendingStops.has(j.id) || j.status === "stopping";
+      b.className = "secondary";
       b.onclick = async () => {
+        if (pendingStops.has(j.id)) return;
+        pendingStops.add(j.id);
+        renderJobs();
         try {
           await api("jobs/" + j.id + "/stop", {});
           await refresh();
         } catch (e) {
-          message(e.message);
+          message("変更できませんでした。録画状況を確認してから再操作してください。");
+        } finally {
+          pendingStops.delete(j.id);
+          renderJobs();
         }
       };
       card.append(b);
@@ -125,10 +161,25 @@ function renderJobs() {
       );
     $("job-list").append(card);
   }
+  if (focusedJob) {
+    [...$("job-list").querySelectorAll("button")].find(b => b.dataset.jobId === focusedJob)?.focus({preventScroll: true});
+  }
 }
 $("channel").onchange = selectTitle;
+$("when").onchange = selectTitle;
 $("live").onsubmit = async (e) => {
   e.preventDefault();
+  if (composing || submitting || !state.enabled) return;
+  const when = $("when").value;
+  if (when && (!Number.isFinite(Date.parse(when + ":00+09:00")) || Date.parse(when + ":00+09:00") <= Date.now())) {
+    message("開始日時には現在より後の日時を指定してください。");
+    $("when").focus();
+    return;
+  }
+  submitting = true;
+  message("");
+  $("recording-fields").disabled = true;
+  $("create-recording").textContent = "登録しています…";
   try {
     let d = {
       source: "live",
@@ -136,15 +187,21 @@ $("live").onsubmit = async (e) => {
       title: $("title").value,
       duration_seconds: Math.round(Number($("minutes").value) * 60),
     };
-    if ($("when").value) d.start_at = new Date($("when").value).toISOString();
+    if (when) d.start_at = new Date(when + ":00+09:00").toISOString();
     await api("jobs", d);
     message("録画・予約を登録しました。");
     await refresh();
     location.hash = "jobs";
   } catch (e) {
-    message(e.message);
+    message("登録を確認できませんでした。録画状況を確認してから再操作してください。");
+  } finally {
+    submitting = false;
+    $("recording-fields").disabled = !state.enabled;
+    $("create-recording").textContent = "録画・予約を追加";
   }
 };
+$("live").addEventListener("compositionstart", () => { composing = true; });
+$("live").addEventListener("compositionend", () => { composing = false; });
 let selected = null,
   playerId = crypto.randomUUID().replaceAll("-", "");
 let timeline = null,
@@ -340,9 +397,13 @@ if (navigator.mediaSession) {
   }
 }
 $("load-recorded").onclick = async () => {
+  if ($("load-recorded").disabled) return;
+  $("load-recorded").disabled = true;
+  $("load-recorded").textContent = "読み込んでいます…";
   try {
     let items = await api("recorded");
     $("recorded").replaceChildren();
+    if (!items.length) $("recorded").append(node("p", "XA401に録画番組はありません。"));
     for (let r of items) {
       let card = node("div", "");
       card.className = "card";
@@ -359,8 +420,12 @@ $("load-recorded").onclick = async () => {
       $("recorded").append(card);
     }
     message(items.length + "件の録画番組を取得しました。");
+    $("load-recorded").textContent = "一覧を更新";
   } catch (e) {
-    message(e.message);
+    message("録画番組を読み込めませんでした。再読み込みしてください。");
+    $("load-recorded").textContent = "再読み込み";
+  } finally {
+    $("load-recorded").disabled = false;
   }
 };
 refresh();

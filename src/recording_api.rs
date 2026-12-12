@@ -205,6 +205,10 @@ pub(crate) fn routes() -> Router<Shared> {
             get(|| async { file("recordings.js") }),
         )
         .route(
+            "/xa401/recordings.css",
+            get(|| async { file("recordings.css") }),
+        )
+        .route(
             "/xa401/timeline.mjs",
             get(|| async { file("timeline.mjs") }),
         )
